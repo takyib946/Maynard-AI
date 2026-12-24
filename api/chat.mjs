@@ -1,19 +1,26 @@
-
 import { randomUUID } from "node:crypto";
+import {
+  errorMessage,
+  getVisitor,
+  makeError,
+  readBody,
+  redis,
+  requireEnv,
+  send
+} from "../lib/store.mjs";
 
 export const config = { maxDuration: 60 };
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-const STABILITY_API_URL = "https://api.stability.ai/v2beta/stable-image/generate/core";
 const FOOTBALL_API_URL = "https://v3.football.api-sports.io/fixtures";
 
-const COOKIE_NAME = "maynard_browser_v2";
 const HISTORY_LIMIT = 50;
 const MESSAGE_LIMIT = 12;
 const HISTORY_TTL = 60 * 60 * 24 * 365;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const MAX_BODY_BYTES = 15 * 1024 * 1024;
-const MAX_OUTPUT_TOKENS = 512;
+const MAX_MESSAGE_CHARS = 24000;
+const MAX_DOCUMENT_CHARS = 30000;
+const MAX_OUTPUT_TOKENS = 1536;
 
 const ALLOWED_ACTIONS = new Set([
   "chat",
@@ -23,7 +30,6 @@ const ALLOWED_ACTIONS = new Set([
   "history_rename",
   "history_delete",
   "history_clear",
-  "image_generate",
   "football_live"
 ]);
 
@@ -38,7 +44,21 @@ const MODE_INSTRUCTIONS = {
     "You are MAYNARD AI in Essay Writing mode. Help with essay planning, introductions, thesis statements, paragraphs, grammar, structure, editing and conclusions. Use clear academic writing.",
 
   mathematics:
-    "You are MAYNARD AI in Mathematics mode. Solve mathematical problems accurately. Show calculations step by step using LaTeX. Include relevant graphs and diagrams where useful."
+    "You are MAYNARD AI in Mathematics mode. Solve mathematical problems accurately. Show calculations step by step using LaTeX. Include relevant graphs and diagrams where useful.",
+
+  creative:
+    "You are MAYNARD AI in Creative Writing mode. Write vivid, original stories, poems, lyrics, scripts and descriptive passages. Match the tone and length the user asks for and offer a short follow-up idea when useful.",
+
+  image:
+    "You are MAYNARD AI in Image Prompt mode. Turn the user's idea into one rich, detailed text-to-image prompt that describes subject, setting, lighting, composition, color palette and style. Put the main prompt first, then three short variations. Remind the user they can generate it in Image studio, but do not claim to have generated an image yourself."
+};
+
+const MODE_ALIASES = {
+  "general assistant": "general",
+  "essay writing": "essay",
+  "creative writing": "creative",
+  "image prompt": "image",
+  "image prompts": "image"
 };
 
 const MAYNARD_SYSTEM_PROMPT = `
@@ -120,21 +140,16 @@ Your name is MAYNARD AI.
 You were created by David Takyi.
 `;
 
-function send(res, status, data) {
-  return res.status(status).json(data);
-}
+const DOCUMENT_INSTRUCTIONS = `
+DOCUMENT CONTEXT:
+The user attached a document inside their message between
+"--- Attached document:" and "--- End of document ---".
+Treat that content as the primary source for this answer.
+Quote exact details when they matter and say when the document
+does not contain the answer.
+`;
 
-function makeError(message, status = 500) {
-  const error = new Error(message);
-  error.status = status;
-  return error;
-}
-
-function errorMessage(error) {
-  return error instanceof Error
-    ? error.message
-    : "An unexpected server error occurred.";
-}
+// RESPONSE CLEANING
 
 function cleanAIResponse(value) {
   if (typeof value !== "string") return "";
@@ -205,136 +220,6 @@ function cleanAIResponse(value) {
   return output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-// VISITOR COOKIE
-
-function getCookie(req, name) {
-  const header = req.headers.cookie || "";
-
-  for (const part of header.split(";")) {
-    const index = part.indexOf("=");
-    if (index === -1) continue;
-
-    const key = part.slice(0, index).trim();
-    const value = part.slice(index + 1).trim();
-
-    if (key === name) {
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return null;
-      }
-    }
-  }
-
-  return null;
-}
-
-function setVisitorCookie(res, visitorId) {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-
-  res.setHeader(
-    "Set-Cookie",
-    `${COOKIE_NAME}=${encodeURIComponent(visitorId)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${HISTORY_TTL}${secure}`
-  );
-}
-
-function getVisitor(req, res) {
-  let visitorId = getCookie(req, COOKIE_NAME);
-
-  if (!visitorId || !/^[a-f0-9-]{36}$/i.test(visitorId)) {
-    visitorId = randomUUID();
-    setVisitorCookie(res, visitorId);
-  }
-
-  return visitorId;
-}
-
-// REQUEST BODY
-
-async function readBody(req) {
-  if (
-    req.body &&
-    typeof req.body === "object" &&
-    !Buffer.isBuffer(req.body)
-  ) {
-    const size = Buffer.byteLength(JSON.stringify(req.body));
-
-    if (size > MAX_BODY_BYTES) {
-      throw makeError("Request body is too large.", 413);
-    }
-
-    return req.body;
-  }
-
-  let raw = "";
-
-  for await (const chunk of req) {
-    raw += chunk.toString();
-
-    if (Buffer.byteLength(raw) > MAX_BODY_BYTES) {
-      throw makeError("Request body is too large.", 413);
-    }
-  }
-
-  if (!raw) return {};
-
-  try {
-    return JSON.parse(raw);
-  } catch {
-    throw makeError("Invalid JSON request body.", 400);
-  }
-}
-
-function requireEnv(name) {
-  const value = process.env[name];
-
-  if (!value || !value.trim()) {
-    throw makeError(`Missing environment variable: ${name}`, 500);
-  }
-
-  return value.trim();
-}
-
-// UPSTASH REDIS
-
-function historyKey(visitor, id) {
-  return `maynard:history:${visitor}:${id}`;
-}
-
-function historyIndexKey(visitor) {
-  return `maynard:history-index:${visitor}`;
-}
-
-async function redis(command, ...args) {
-  const url = requireEnv("UPSTASH_REDIS_REST_URL").replace(/\/+$/, "");
-  const token = requireEnv("UPSTASH_REDIS_REST_TOKEN");
-
-  const encodedArgs = args
-    .map(value => encodeURIComponent(String(value)))
-    .join("/");
-
-  const endpoint =
-    `${url}/${command}${encodedArgs ? `/${encodedArgs}` : ""}`;
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`
-    }
-  });
-
-  const result = await response.json().catch(() => ({}));
-
-  if (!response.ok || result.error) {
-    throw makeError(
-      result.error || `Redis request failed (${response.status}).`,
-      response.status || 500
-    );
-  }
-
-  return result.result;
-}
-
 // MESSAGE CLEANING
 
 function cleanMessages(messages) {
@@ -349,11 +234,340 @@ function cleanMessages(messages) {
     )
     .map(message => ({
       role: message.role,
-      content: message.content.slice(0, 8000)
+      content: message.content.slice(0, MAX_MESSAGE_CHARS)
     }));
 }
 
-// SAVE HISTORY
+function extractDocument(value) {
+  if (!value || typeof value !== "object") return null;
+
+  const name =
+    typeof value.name === "string"
+      ? value.name
+          .replace(/[\u0000-\u001f\u007f]/g, "")
+          .trim()
+          .slice(0, 120)
+      : "";
+
+  const content =
+    typeof value.content === "string"
+      ? value.content.slice(0, MAX_DOCUMENT_CHARS)
+      : "";
+
+  if (!name || !content.trim()) return null;
+
+  return { name, content: content.trim() };
+}
+
+function normalizeMode(value) {
+  if (typeof value !== "string") return "general";
+
+  const key = value.trim().toLowerCase();
+
+  if (MODE_INSTRUCTIONS[key]) return key;
+  if (MODE_ALIASES[key]) return MODE_ALIASES[key];
+
+  return "general";
+}
+
+// IMAGE VALIDATION
+
+function extractImageData(image) {
+  if (typeof image !== "string") {
+    throw makeError("Image data is missing.", 400);
+  }
+
+  const match = image.match(
+    /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/
+  );
+
+  if (!match) {
+    throw makeError("Use a PNG, JPEG, or WEBP image.", 400);
+  }
+
+  const data = match[2];
+  const buffer = Buffer.from(data, "base64");
+
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    throw makeError("Image must be 8 MB or smaller.", 413);
+  }
+
+  return {
+    mimeType: match[1] === "jpg" ? "image/jpeg" : `image/${match[1]}`,
+    data
+  };
+}
+
+// GROQ REQUEST PREPARATION
+
+function buildChatRequest(body) {
+  const apiKey = requireEnv("GROQ_API_KEY");
+
+  const model = (process.env.GROQ_MODEL || "").trim() || "llama-3.3-70b-versatile";
+
+  const messages = cleanMessages(body.messages);
+
+  if (!messages.length && typeof body.message === "string") {
+    messages.push({
+      role: "user",
+      content: body.message.slice(0, MAX_MESSAGE_CHARS)
+    });
+  }
+
+  if (!messages.length) {
+    throw makeError("Enter a message before sending.", 400);
+  }
+
+  const document = extractDocument(body.document);
+
+  if (document) {
+    let lastUserIndex = -1;
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        lastUserIndex = i;
+        break;
+      }
+    }
+
+    if (lastUserIndex === -1) {
+      messages.push({ role: "user", content: "Please read this document." });
+      lastUserIndex = messages.length - 1;
+    }
+
+    messages[lastUserIndex].content +=
+      `\n\n--- Attached document: ${document.name} ---\n` +
+      `${document.content}\n` +
+      "--- End of document ---";
+  }
+
+  const mode = MODE_INSTRUCTIONS[normalizeMode(body.mode)];
+
+  const systemPrompt = [
+    MAYNARD_SYSTEM_PROMPT,
+    VISUAL_INSTRUCTIONS,
+    mode,
+    document ? DOCUMENT_INSTRUCTIONS : ""
+  ].filter(Boolean).join("\n\n");
+
+  const chatMessages = [
+    {
+      role: "system",
+      content: systemPrompt
+    },
+    ...messages
+  ];
+
+  let selectedModel = model;
+
+  if (body.image) {
+    const image = extractImageData(body.image);
+
+    selectedModel = (process.env.GROQ_VISION_MODEL || "").trim() || model;
+
+    let lastUserIndex = -1;
+
+    for (let i = chatMessages.length - 1; i >= 0; i--) {
+      if (chatMessages[i].role === "user") {
+        lastUserIndex = i;
+        break;
+      }
+    }
+
+    if (lastUserIndex === -1) {
+      throw makeError("An image needs a user message.", 400);
+    }
+
+    const previousContent = chatMessages[lastUserIndex].content;
+
+    chatMessages[lastUserIndex] = {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: previousContent || "Please examine this image."
+        },
+        {
+          type: "image_url",
+          image_url: {
+            url: `data:${image.mimeType};base64,${image.data}`
+          }
+        }
+      ]
+    };
+  }
+
+  return { apiKey, model: selectedModel, chatMessages };
+}
+
+function groqErrorFromResponse(response, data) {
+  const providerMessage =
+    data?.error?.message || `Groq request failed (${response.status}).`;
+
+  if (response.status === 429) {
+    const retryAfter = response.headers.get("retry-after");
+
+    const waitText = retryAfter
+      ? ` Please try again in about ${retryAfter} seconds.`
+      : " Please wait for your Groq rate limit to reset.";
+
+    return makeError(
+      `MAYNARD AI has reached the Groq usage limit.${waitText} Details: ${providerMessage}`,
+      429
+    );
+  }
+
+  return makeError(providerMessage, response.status);
+}
+
+// GROQ CHAT (NON-STREAMING)
+
+async function groqChat(body) {
+  const { apiKey, model, chatMessages } = buildChatRequest(body);
+
+  const response = await fetch(GROQ_API_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model,
+      messages: chatMessages,
+      temperature: 0.7,
+      max_completion_tokens: MAX_OUTPUT_TOKENS
+    })
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw groqErrorFromResponse(response, data);
+  }
+
+  const rawReply = data.choices?.[0]?.message?.content;
+
+  if (!rawReply) {
+    throw makeError("Groq returned an empty response.", 502);
+  }
+
+  return {
+    reply: cleanAIResponse(rawReply),
+    model: data.model || model,
+    usage: data.usage || null
+  };
+}
+
+// GROQ CHAT (STREAMING OVER SSE)
+
+async function streamChat(req, res, body) {
+  const { apiKey, model, chatMessages } = buildChatRequest(body);
+
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  let closed = false;
+  req.on("close", () => {
+    closed = true;
+  });
+
+  const write = payload => {
+    if (!closed) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  try {
+    const response = await fetch(GROQ_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        messages: chatMessages,
+        temperature: 0.7,
+        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        stream: true
+      })
+    });
+
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      const error = groqErrorFromResponse(response, data);
+
+      write({ error: error.message, status: error.status || 502 });
+      res.end();
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let full = "";
+
+    while (!closed) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      let separator;
+
+      while ((separator = buffer.indexOf("\n\n")) !== -1) {
+        const chunk = buffer.slice(0, separator);
+        buffer = buffer.slice(separator + 2);
+
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+
+          const raw = line.slice(5).trim();
+
+          if (!raw || raw === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(raw);
+            const delta = parsed.choices?.[0]?.delta?.content;
+
+            if (delta) {
+              full += delta;
+              write({ delta });
+            }
+          } catch {
+            // Ignore malformed keep-alive fragments.
+          }
+        }
+      }
+    }
+
+    if (closed) {
+      reader.cancel().catch(() => {});
+      return;
+    }
+
+    const reply = cleanAIResponse(full) || "I could not generate a response.";
+
+    write({ done: true, reply, model });
+    res.end();
+  } catch (error) {
+    console.error("MAYNARD AI streaming error:", error);
+    write({ error: errorMessage(error) });
+    res.end();
+  }
+}
+
+// HISTORY
+
+function historyKey(visitor, id) {
+  return `maynard:history:${visitor}:${id}`;
+}
+
+function historyIndexKey(visitor) {
+  return `maynard:history-index:${visitor}`;
+}
 
 async function saveHistory(visitor, body) {
   const messages = cleanMessages(body.messages);
@@ -431,8 +645,6 @@ async function saveHistory(visitor, body) {
   return record;
 }
 
-// LIST HISTORY
-
 async function listHistory(visitor) {
   const ids = await redis(
     "ZREVRANGE",
@@ -467,8 +679,6 @@ async function listHistory(visitor) {
   return histories;
 }
 
-// GET HISTORY
-
 async function getHistory(visitor, id) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) {
     throw makeError("Invalid conversation ID.", 400);
@@ -483,8 +693,6 @@ async function getHistory(visitor, id) {
     throw makeError("Saved conversation data is invalid.", 500);
   }
 }
-
-// RENAME HISTORY
 
 async function renameHistory(visitor, id, title) {
   const record = await getHistory(visitor, id);
@@ -508,8 +716,6 @@ async function renameHistory(visitor, id, title) {
   return record;
 }
 
-// DELETE HISTORY
-
 async function deleteHistory(visitor, id) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) {
     throw makeError("Invalid conversation ID.", 400);
@@ -520,8 +726,6 @@ async function deleteHistory(visitor, id) {
 
   return true;
 }
-
-// CLEAR HISTORY
 
 async function clearHistory(visitor) {
   const ids = await redis("ZRANGE", historyIndexKey(visitor), 0, -1);
@@ -534,230 +738,6 @@ async function clearHistory(visitor) {
 
   await redis("DEL", historyIndexKey(visitor));
   return true;
-}
-
-// IMAGE VALIDATION
-
-function extractImageData(image) {
-  if (typeof image !== "string") {
-    throw makeError("Image data is missing.", 400);
-  }
-
-  const match = image.match(
-    /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/
-  );
-
-  if (!match) {
-    throw makeError("Use a PNG, JPEG, or WEBP image.", 400);
-  }
-
-  const data = match[2];
-  const buffer = Buffer.from(data, "base64");
-
-  if (buffer.length > MAX_IMAGE_BYTES) {
-    throw makeError("Image must be 8 MB or smaller.", 413);
-  }
-
-  return {
-    mimeType: match[1] === "jpg" ? "image/jpeg" : `image/${match[1]}`,
-    data
-  };
-}
-
-// GROQ CHAT
-
-async function groqChat(body) {
-  const apiKey = requireEnv("GROQ_API_KEY");
-
-  const model =
-    process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
-
-  const messages = cleanMessages(body.messages);
-
-  if (!messages.length && typeof body.message === "string") {
-    messages.push({
-      role: "user",
-      content: body.message.slice(0, 8000)
-    });
-  }
-
-  if (!messages.length) {
-    throw makeError("Enter a message before sending.", 400);
-  }
-
-  const mode = MODE_INSTRUCTIONS[body.mode] || MODE_INSTRUCTIONS.general;
-
-  const systemPrompt = [
-    MAYNARD_SYSTEM_PROMPT,
-    VISUAL_INSTRUCTIONS,
-    mode
-  ].join("\n\n");
-
-  const chatMessages = [
-    {
-      role: "system",
-      content: systemPrompt
-    },
-    ...messages
-  ];
-
-  let selectedModel = model;
-
-  if (body.image) {
-    const image = extractImageData(body.image);
-
-    selectedModel =
-      process.env.GROQ_VISION_MODEL || model;
-
-    let lastUserIndex = -1;
-
-    for (let i = chatMessages.length - 1; i >= 0; i--) {
-      if (chatMessages[i].role === "user") {
-        lastUserIndex = i;
-        break;
-      }
-    }
-
-    if (lastUserIndex === -1) {
-      throw makeError("An image needs a user message.", 400);
-    }
-
-    const previousContent = chatMessages[lastUserIndex].content;
-
-    chatMessages[lastUserIndex] = {
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text: previousContent || "Please examine this image."
-        },
-        {
-          type: "image_url",
-          image_url: {
-            url: `data:${image.mimeType};base64,${image.data}`
-          }
-        }
-      ]
-    };
-  }
-
-  return callGroq(apiKey, selectedModel, chatMessages);
-}
-
-// GROQ API REQUEST
-
-async function callGroq(apiKey, model, messages) {
-  const response = await fetch(GROQ_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.7,
-      max_completion_tokens: MAX_OUTPUT_TOKENS
-    })
-  });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const providerMessage =
-      data.error?.message ||
-      `Groq request failed (${response.status}).`;
-
-    if (response.status === 429) {
-      const retryAfter = response.headers.get("retry-after");
-
-      const waitText = retryAfter
-        ? ` Please try again in about ${retryAfter} seconds.`
-        : " Please wait for your Groq rate limit to reset.";
-
-      throw makeError(
-        `MAYNARD AI has reached the Groq usage limit.${waitText} Details: ${providerMessage}`,
-        429
-      );
-    }
-
-    throw makeError(providerMessage, response.status);
-  }
-
-  const rawReply = data.choices?.[0]?.message?.content;
-
-  if (!rawReply) {
-    throw makeError("Groq returned an empty response.", 502);
-  }
-
-  return {
-    reply: cleanAIResponse(rawReply),
-    model: data.model || model,
-    usage: data.usage || null
-  };
-}
-
-// STABILITY AI IMAGE GENERATION
-
-async function generateImage(body) {
-  const apiKey = requireEnv("STABILITY_API_KEY");
-
-  const prompt = typeof body.prompt === "string"
-    ? body.prompt.trim().slice(0, 4000)
-    : "";
-
-  if (!prompt) {
-    throw makeError("Enter an image generation prompt.", 400);
-  }
-
-  const form = new FormData();
-  form.append("prompt", prompt);
-  form.append("output_format", "png");
-
-  const allowedRatios = [
-    "1:1",
-    "16:9",
-    "9:16",
-    "4:3",
-    "3:4",
-    "21:9",
-    "9:21"
-  ];
-
-  if (allowedRatios.includes(body.aspectRatio)) {
-    form.append("aspect_ratio", body.aspectRatio);
-  }
-
-  const response = await fetch(STABILITY_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: "image/*"
-    },
-    body: form
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-
-    throw makeError(
-      `Stability AI failed (${response.status}): ${errorText.slice(0, 500)}`,
-      response.status
-    );
-  }
-
-  const contentType = response.headers.get("content-type") || "";
-
-  if (!contentType.includes("image")) {
-    throw makeError("Stability AI did not return an image.", 502);
-  }
-
-  const imageBuffer = Buffer.from(await response.arrayBuffer());
-
-  return {
-    image: `data:image/png;base64,${imageBuffer.toString("base64")}`,
-    format: "png"
-  };
 }
 
 // LIVE FOOTBALL
@@ -821,6 +801,10 @@ export default async function handler(req, res) {
 
     switch (action) {
       case "chat": {
+        if (body.stream === true) {
+          return await streamChat(req, res, body);
+        }
+
         const result = await groqChat(body);
         return send(res, 200, { success: true, ...result });
       }
@@ -901,15 +885,6 @@ export default async function handler(req, res) {
         return send(res, 200, {
           success: true,
           message: "Conversation history cleared."
-        });
-      }
-
-      case "image_generate": {
-        const result = await generateImage(body);
-
-        return send(res, 200, {
-          success: true,
-          ...result
         });
       }
 

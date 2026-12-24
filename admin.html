@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="robots" content="noindex, nofollow">
+<title>MAYNARD AI — Payment approvals</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --panel: #101014;
+  --panel-2: #17171d;
+  --panel-3: #1e1e26;
+  --line: #24242d;
+  --line-strong: #34343f;
+  --text: #f4f4f6;
+  --muted: #9c9caa;
+  --faint: #6f6f7d;
+  --accent: #ffb224;
+  --accent-hover: #ffc34f;
+  --accent-ink: #1c1400;
+  --accent-soft: rgba(255, 178, 36, 0.12);
+  --accent-line: rgba(255, 178, 36, 0.4);
+  --success: #4ade80;
+  --danger: #ff7a7a;
+  --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+.icon { display: block; flex-shrink: 0; }
+
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 18px 60px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.brand {
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-decoration: none;
+  color: var(--text);
+}
+
+.brand span { color: var(--accent); }
+
+.back { color: var(--muted); font-size: 13px; text-decoration: none; }
+.back:hover { color: var(--text); }
+
+.kicker {
+  margin: 0 0 10px;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+h1 {
+  font-family: var(--display);
+  font-size: clamp(26px, 4vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  margin: 0 0 10px;
+}
+
+.muted { color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.mono { font-family: var(--mono); letter-spacing: 0.02em; }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.login { max-width: 420px; margin: 6vh auto 0; }
+
+label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin: 12px 0 6px; }
+label:first-of-type { margin-top: 4px; }
+
+input[type="password"] {
+  width: 100%;
+  background: #131318;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  padding: 11px 12px;
+  border-radius: 10px;
+  font-size: 14.5px;
+}
+
+input[type="password"]:focus { outline: none; border-color: var(--accent); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 13.5px;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: var(--accent-hover); }
+
+.btn-outline { background: transparent; border-color: var(--line-strong); color: var(--text); }
+.btn-outline:hover { border-color: var(--muted); background: var(--panel-2); }
+
+.btn-danger { background: transparent; border-color: rgba(255, 122, 122, 0.45); color: var(--danger); }
+.btn-danger:hover { background: rgba(255, 122, 122, 0.1); }
+
+.btn-small { padding: 7px 11px; font-size: 12.5px; border-radius: 9px; }
+.btn-block { width: 100%; margin-top: 14px; }
+
+.error { color: var(--danger); font-size: 12.5px; margin: 10px 0 0; line-height: 1.45; }
+.error:empty { display: none; }
+
+.summary {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.summary-stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.summary-stats strong { color: var(--accent); font-family: var(--display); font-size: 16px; margin-right: 4px; }
+
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.filter { display: inline-flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; }
+.filter button { border: 0; background: transparent; color: var(--muted); padding: 7px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500; }
+.filter button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+.list { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+
+.request {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.request-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.request-title { display: flex; flex-direction: column; gap: 3px; }
+.request-title strong { font-family: var(--display); font-size: 16px; font-weight: 600; }
+.request-ref { color: var(--accent); font-size: 13px; }
+
+.badge { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+.badge.pending { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+.badge.approved { background: rgba(74, 222, 128, 0.12); color: var(--success); border: 1px solid rgba(74, 222, 128, 0.35); }
+.badge.rejected { background: rgba(255, 122, 122, 0.1); color: var(--danger); border: 1px solid rgba(255, 122, 122, 0.35); }
+
+.details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; margin: 0; }
+.detail dt { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 2px; }
+.detail dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 12px; }
+
+.months { background: #131318; border: 1px solid var(--line-strong); border-radius: 9px; padding: 7px 9px; font-size: 12.5px; }
+
+.empty { color: var(--muted); font-size: 13.5px; text-align: center; padding: 34px 12px; border: 1px dashed var(--line-strong); border-radius: 16px; margin-top: 16px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%) translateY(10px);
+  background: #1c1c23;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  padding: 10px 15px;
+  border-radius: 12px;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 20;
+  max-width: min(440px, 90vw);
+  text-align: center;
+}
+
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.pay-note { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; }
+.pay-note strong { color: var(--accent); }
+
+@media (max-width: 560px) {
+  .page { padding: 18px 12px 50px; }
+  .actions .btn { flex: 1; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <a class="brand" href="/">MAYNARD <span>AI</span></a>
+    <a class="back" href="/">Back to the app</a>
+  </div>
+
+  <section id="loginView" class="card login">
+    <p class="kicker">Owner access</p>
+    <h1>Payment approvals</h1>
+    <p class="muted">Confirm Mobile Money payments and switch on Pro or Premium plans. Enter your admin key to continue.</p>
+
+    <form id="loginForm" novalidate>
+      <label for="adminKey">Admin key</label>
+      <input id="adminKey" type="password" autocomplete="off" placeholder="Your Telegram setup key" data-autofocus>
+      <p class="error" id="loginError" role="alert"></p>
+      <button type="submit" class="btn btn-primary btn-block" id="loginBtn">Open approvals</button>
+    </form>
+  </section>
+
+  <section id="panelView" hidden>
+    <p class="kicker">Owner access</p>
+    <h1>Payment approvals</h1>
+    <p class="muted">Check each Mobile Money payment in your phone before approving. Approving switches the plan on immediately for that browser.</p>
+
+    <div class="summary" style="margin-top:16px">
+      <div class="summary-stats">
+        <span><strong id="pendingCount">0</strong>pending</span>
+        <span><strong id="totalCount">0</strong>shown</span>
+      </div>
+      <span class="pay-note">Payments go to <strong class="mono">0592459293</strong></span>
+    </div>
+
+    <div class="toolbar">
+      <div class="filter" role="group" aria-label="Filter requests">
+        <button type="button" id="filterPending" aria-pressed="true">Pending</button>
+        <button type="button" id="filterAll" aria-pressed="false">All requests</button>
+      </div>
+      <button type="button" class="btn btn-outline btn-small" id="reloadBtn">Refresh</button>
+      <button type="button" class="btn btn-outline btn-small" id="signOutBtn">Sign out</button>
+    </div>
+
+    <p class="error" id="panelError" role="alert"></p>
+    <div id="requestList" class="list" aria-live="polite"></div>
+  </section>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+
+const ICONS = {
+  check: '<path d="M20 6L9 17l-5-5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0114.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0020.5 15"/>'
+};
+
+function svgIcon(name, size = 15) {
+  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+let toastTimer = null;
+
+function toast(message) {
+  const element = $("toast");
+  element.textContent = message;
+  element.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove("show"), 3200);
+}
+
+let adminKey = "";
+let activeFilter = "pending";
+let requests = [];
+
+async function adminCall(action, data = {}) {
+  const response = await fetch("/api/subscription", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-admin-key": adminKey
+    },
+    body: JSON.stringify({ action, ...data })
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok || result.success === false) {
+    throw new Error(result.error || `Request failed (${response.status}).`);
+  }
+
+  return result;
+}
+
+function formatDate(timestamp) {
+  if (!timestamp) return "—";
+  return new Date(timestamp).toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function renderRequests() {
+  const list = $("requestList");
+  const shown = activeFilter === "pending"
+    ? requests.filter(item => item.status === "pending")
+    : requests;
+
+  $("pendingCount").textContent = String(requests.filter(item => item.status === "pending").length);
+  $("totalCount").textContent = String(shown.length);
+
+  if (!shown.length) {
+    list.innerHTML = `<div class="empty">${activeFilter === "pending"
+      ? "No payment requests are waiting for approval."
+      : "No payment requests yet."}</div>`;
+    return;
+  }
+
+  list.innerHTML = shown.map(request => {
+    const pending = request.status === "pending";
+    return `<article class="request" data-request="${escapeHTML(request.id)}">
+      <div class="request-head">
+        <div class="request-title">
+          <strong>${escapeHTML(request.planName)} plan · ${escapeHTML(request.currency)} ${escapeHTML(request.amount)}</strong>
+          <span class="request-ref mono">${escapeHTML(request.reference)}</span>
+        </div>
+        <span class="badge ${escapeHTML(request.status)}">${escapeHTML(request.status === "pending" ? "Pending approval" : request.status)}</span>
+      </div>
+
+      <dl class="details">
+        <div class="detail"><dt>Paid from</dt><dd class="mono">${escapeHTML(request.momoNumber)}</dd></div>
+        <div class="detail"><dt>Account name</dt><dd>${escapeHTML(request.payerName)}</dd></div>
+        <div class="detail"><dt>Transaction ID</dt><dd class="mono">${escapeHTML(request.transactionRef)}</dd></div>
+        <div class="detail"><dt>Submitted</dt><dd>${escapeHTML(formatDate(request.createdAt))}</dd></div>
+        <div class="detail"><dt>Request ID</dt><dd class="mono">${escapeHTML(request.id)}</dd></div>
+        <div class="detail"><dt>Browser ID</dt><dd class="mono">${escapeHTML(request.visitor)}</dd></div>
+      </dl>
+
+      ${pending ? `<div class="actions">
+        <label for="months-${escapeHTML(request.id)}" style="margin:0;font-size:12px">Activate for</label>
+        <select class="months" id="months-${escapeHTML(request.id)}" data-months>
+          <option value="1" selected>1 month</option>
+          <option value="3">3 months</option>
+          <option value="6">6 months</option>
+          <option value="12">12 months</option>
+        </select>
+        <button type="button" class="btn btn-primary btn-small" data-approve>${svgIcon("check", 14)} Approve payment</button>
+        <button type="button" class="btn btn-danger btn-small" data-reject>${svgIcon("close", 14)} Decline</button>
+      </div>` : request.reason ? `<p class="muted" style="margin:0">Reason: ${escapeHTML(request.reason)}</p>` : ""}
+    </article>`;
+  }).join("");
+
+  list.querySelectorAll(".request").forEach(card => {
+    const id = card.dataset.request;
+    const approveBtn = card.querySelector("[data-approve]");
+    const rejectBtn = card.querySelector("[data-reject]");
+
+    if (approveBtn) {
+      approveBtn.onclick = async () => {
+        const months = Number(card.querySelector("[data-months]")?.value) || 1;
+        approveBtn.disabled = true;
+        think(approveBtn, "Approving…");
+
+        try {
+          await adminCall("admin_approve", { id, months });
+          toast(`Approved ${months} month${months === 1 ? "" : "s"}. Plan activated.`);
+          await loadRequests();
+        } catch (error) {
+          $("panelError").textContent = error.message;
+          approveBtn.disabled = false;
+          approveBtn.innerHTML = svgIcon("check", 14) + " Approve payment";
+        }
+      };
+    }
+
+    if (rejectBtn) {
+      rejectBtn.onclick = async () => {
+        if (!confirm("Decline this payment request? The customer will see it as declined.")) return;
+        rejectBtn.disabled = true;
+        think(rejectBtn, "Declining…");
+
+        try {
+          await adminCall("admin_reject", { id, reason: "Payment could not be verified." });
+          toast("Request declined.");
+          await loadRequests();
+        } catch (error) {
+          $("panelError").textContent = error.message;
+          rejectBtn.disabled = false;
+          rejectBtn.innerHTML = svgIcon("close", 14) + " Decline";
+        }
+      };
+    }
+  });
+}
+
+function think(button, label) {
+  button.textContent = label;
+}
+
+async function loadRequests() {
+  $("panelError").textContent = "";
+
+  try {
+    const result = await adminCall("admin_list", { status: "all" });
+    requests = result.requests || [];
+    renderRequests();
+  } catch (error) {
+    $("panelError").textContent = error.message;
+
+    if (error.message.toLowerCase().includes("admin key")) {
+      signOut();
+    }
+  }
+}
+
+function signOut() {
+  adminKey = "";
+  requests = [];
+  $("panelView").hidden = true;
+  $("loginView").hidden = false;
+  $("adminKey").value = "";
+  $("adminKey").focus();
+}
+
+$("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const key = $("adminKey").value.trim();
+
+  if (!key) {
+    $("loginError").textContent = "Enter your admin key.";
+    return;
+  }
+
+  $("loginBtn").disabled = true;
+  $("loginBtn").textContent = "Checking…";
+  $("loginError").textContent = "";
+  adminKey = key;
+
+  try {
+    await adminCall("admin_list", { status: "pending" });
+    $("loginView").hidden = true;
+    $("panelView").hidden = false;
+    await loadRequests();
+  } catch (error) {
+    adminKey = "";
+    $("loginError").textContent = error.message;
+  } finally {
+    $("loginBtn").disabled = false;
+    $("loginBtn").textContent = "Open approvals";
+  }
+});
+
+$("filterPending").onclick = () => {
+  activeFilter = "pending";
+  $("filterPending").setAttribute("aria-pressed", "true");
+  $("filterAll").setAttribute("aria-pressed", "false");
+  renderRequests();
+};
+
+$("filterAll").onclick = () => {
+  activeFilter = "all";
+  $("filterPending").setAttribute("aria-pressed", "false");
+  $("filterAll").setAttribute("aria-pressed", "true");
+  renderRequests();
+};
+
+$("reloadBtn").onclick = () => loadRequests();
+$("signOutBtn").onclick = signOut;
+</script>
+</body>
+</html>
