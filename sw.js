@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "maynard-ai-v1";
+const CACHE_NAME = "maynard-ai-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

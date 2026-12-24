@@ -1,15 +1,14 @@
-
 {
   "id": "/",
   "name": "MAYNARD AI",
   "short_name": "MAYNARD",
-  "description": "Your intelligent AI assistant.",
+  "description": "Generative AI workspace: chat, create and edit images, and turn your voice into text.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#080808",
-  "theme_color": "#080808",
+  "background_color": "#0a0a0b",
+  "theme_color": "#0a0a0b",
   "icons": [
     {
       "src": "/Maynard_AI_logo_192.png",
